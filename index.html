@@ -348,7 +348,9 @@ function welcomeSave(){
   S.cats.push(c);UI.cat=c.id;ensureFoods();markMeta();saveUI();commit();
 }
 function ensureFoods(){
-  if(!S.foods.length){S.foods.push({id:uid(),name:'ドライフード',kind:'dry',pct:10},{id:uid(),name:'ウェットフード',kind:'wet',pct:78});markMeta();}
+  if(S.settings.foodsInit)return;
+  if(!S.foods.length)S.foods.push({id:uid(),name:'ドライフード',kind:'dry',pct:10},{id:uid(),name:'ウェットフード',kind:'wet',pct:78});
+  S.settings.foodsInit=true;markMeta();
 }
 
 /* ========== 記録タブ ========== */
@@ -428,8 +430,6 @@ function openForm(type,id){
   if(!r){
     const L=lastOf(type)||{};
     r={type,cat:c.id,t:(UI.day||today())+'T23:59',nt:true};
-    if(type==='bowl'){r.put=L.put;r.evap=L.evap;}
-    if(type==='mix')r.ml=L.ml;
     if(type==='food'){r.items=fItems(L).filter(i=>foodOf(i.foodId)).map(i=>({foodId:i.foodId}));}
     if(type==='med')r.kind='投薬';
     if(type==='weight')r.kg=L.kg||c.weight||'';
@@ -447,9 +447,11 @@ function openForm(type,id){
   if(type==='food'){
     ensureFoods();
     let its=fItems(r).filter(i=>i.foodId&&foodOf(i.foodId));
-    if(!its.length)its=[{foodId:S.foods[0].id}];
+    if(!its.length&&S.foods.length)its=[{foodId:S.foods[0].id}];
     b+='<div class="f"><label>フードと量（1回の食事に何種類でも追加できます）</label><div id="fRows">'+its.map(foodRow).join('')+'</div>'+
-      '<div class="row" style="flex-wrap:wrap;margin-top:4px"><button type="button" class="btn sm" onclick="addFoodRow()">＋ フードを追加</button><button type="button" class="btn sm" onclick="toggleNewFood()">＋ 新しいフードを登録</button></div>'+
+      '<div class="row" style="flex-wrap:wrap;margin-top:4px"><button type="button" class="btn sm" onclick="addFoodRow()">＋ フードを追加</button><button type="button" class="btn sm" onclick="toggleNewFood()">＋ 新しいフードを登録</button><button type="button" class="btn sm" onclick="toggleFoodMgr()">🗑 候補を整理</button></div>'+
+      (S.foods.length?'':'<div class="sub" id="noFood" style="margin-top:6px">フードの候補がありません。「＋ 新しいフードを登録」から追加してください。</div>')+
+      '<div id="foodMgr" style="display:none;margin-top:8px;padding:10px;border:1px dashed var(--line);border-radius:10px"></div>'+
       '<div id="newFood" style="display:none;margin-top:8px;padding:10px;border:1px dashed var(--line);border-radius:10px">'+
         '<div class="f"><label>フードの名前</label><input type="text" id="nf_n" placeholder="例：○○ まぐろ味"></div>'+
         '<div class="f"><label>種類</label>'+seg('nfkind',[['dry','ドライ'],['wet','ウェット']],'wet').replace('class="seg"','class="seg" data-req="1"')+'</div>'+
@@ -485,8 +487,22 @@ function foodRow(i){
     '<div class="two" style="margin-top:6px"><div><div class="sub">与えた量(g)</div><input type="number" class="fr-g" inputmode="decimal" step="0.1" value="'+val(i.given)+'" oninput="formCalc()" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--bg)"></div>'+
     '<div><div class="sub">残した量(g)</div><input type="number" class="fr-l" inputmode="decimal" step="0.1" value="'+val(i.left)+'" oninput="formCalc()" style="width:100%;padding:8px;border:1px solid var(--line);border-radius:9px;background:var(--bg)"></div></div></div>';
 }
-function addFoodRow(fid){$('fRows').insertAdjacentHTML('beforeend',foodRow({foodId:fid||S.foods[0].id}));formCalc();}
-function delFoodRow(b){const rows=document.querySelectorAll('#fRows .frow');if(rows.length<=1){toast('最低1つは必要です');return;}b.closest('.frow').remove();formCalc();}
+function addFoodRow(fid){if(!S.foods.length){toast('先にフードを登録してください');toggleNewFood();return;}$('fRows').insertAdjacentHTML('beforeend',foodRow({foodId:fid||S.foods[0].id}));formCalc();}
+function delFoodRow(b){const rows=document.querySelectorAll('#fRows .frow');b.closest('.frow').remove();formCalc();}
+function renderFoodMgr(){
+  const e=$('foodMgr');if(!e)return;
+  e.innerHTML='<div class="sub" style="margin-bottom:6px">不要になったフードを選択候補から消せます（過去の記録はそのまま残ります）。</div>'+
+    (S.foods.length?S.foods.map(f=>'<div class="setitem"><div class="grow">'+esc(f.name)+' <span class="sub">'+(f.kind==='dry'?'ドライ':'ウェット')+'・水分'+f.pct+'%</span></div><button type="button" class="btn sm warn" onclick="delFoodInForm(\''+f.id+'\')">削除</button></div>').join(''):'<div class="empty">候補はありません</div>');
+}
+function toggleFoodMgr(){const e=$('foodMgr');const show=e.style.display==='none';e.style.display=show?'block':'none';if(show)renderFoodMgr();}
+function delFoodInForm(id){
+  const f=foodOf(id);if(!f)return;
+  askConfirm('「'+f.name+'」を候補から削除しますか？（過去の記録は残ります）',()=>{
+    S.foods=S.foods.filter(x=>x.id!==id);markMeta();saveLocal();flush();
+    document.querySelectorAll('#fRows .frow').forEach(rw=>{const sel=rw.querySelector('.fr-food');if(sel.value===id)rw.remove();else sel.innerHTML=foodOpts(sel.value);});
+    renderFoodMgr();formCalc();toast('「'+f.name+'」を候補から削除しました');
+  });
+}
 function toggleNewFood(){const e=$('newFood');e.style.display=e.style.display==='none'?'block':'none';}
 function saveNewFood(){
   const n=$('nf_n').value.trim();if(!n)return toast('フードの名前を入れてください');
@@ -497,6 +513,7 @@ function saveNewFood(){
   const rows=[...document.querySelectorAll('#fRows .frow')];
   const emptyRow=rows.find(rw=>rw.querySelector('.fr-g').value==='');
   if(emptyRow&&rows.length===1)emptyRow.querySelector('.fr-food').value=f.id;else addFoodRow(f.id);
+  if($('noFood'))$('noFood').remove();renderFoodMgr();
   $('nf_n').value='';$('nf_p').value='';toggleNewFood();formCalc();toast('「'+n+'」を登録しました');
 }
 function readFoodRows(){
@@ -677,7 +694,7 @@ function vSet(){
     (S.cats.length?S.cats.map(c=>'<div class="setitem"><div class="grow"><b>'+esc(c.name)+'</b><div class="sub">基準体重 '+(c.weight||'—')+' kg ／ 水分の目安 '+(c.target||'—')+' ml/kg/日</div></div><button class="btn sm" onclick="editCat(\''+c.id+'\')">編集</button></div>').join(''):'<div class="empty">未登録</div>')+
     '<div class="sub">体重を「記録」で入れると、そちらが優先して計算に使われます。</div></div>';
   h+='<div class="card"><div class="row between"><h2 style="margin:0">フード</h2><button class="btn sm pri" onclick="editFood()">＋ 追加</button></div>'+
-    S.foods.map(f=>'<div class="setitem"><div class="grow"><b>'+esc(f.name)+'</b><div class="sub">'+(f.kind==='dry'?'ドライ':'ウェット')+' ／ 水分 '+f.pct+'%</div></div><button class="btn sm" onclick="editFood(\''+f.id+'\')">編集</button></div>').join('')+
+    S.foods.map(f=>'<div class="setitem"><div class="grow"><b>'+esc(f.name)+'</b><div class="sub">'+(f.kind==='dry'?'ドライ':'ウェット')+' ／ 水分 '+f.pct+'%</div></div><button class="btn sm" onclick="editFood(\''+f.id+'\')">編集</button><button class="btn sm warn" onclick="delFood(\''+f.id+'\')">削除</button></div>').join('')||'<div class="empty">未登録</div>'+
     '<div class="sub">何種類でも登録できます。食事の入力画面からも登録できます。水分率はパッケージの成分表示の「水分」を入れてください（目安：ドライ約10%、ウェット約75〜80%）。</div></div>';
   h+='<div class="card"><h2>計算と注意表示</h2>'+
     '<div class="f chk"><label><input type="checkbox"'+(S.settings.inclFood?' checked':'')+' onchange="setSet(\'inclFood\',this.checked)">フード自体の水分を合計に含める</label></div>'+
@@ -714,7 +731,7 @@ function editFood(id){
     '<div class="f"><label>種類</label>'+seg('fkind',[['dry','ドライ'],['wet','ウェット']],f.kind).replace('class="seg"','class="seg" data-req="1"')+'</div>'+
     '<div class="f"><label>水分（%）</label><input type="number" id="fd_p" inputmode="decimal" step="0.1" value="'+esc(f.pct)+'"></div>'+
     '<div class="sub" style="margin-bottom:12px">変更しても、過去の記録の水分計算はそのときの値のままです。</div>'+
-    '<div class="row"><button class="btn pri" style="flex:1" onclick="saveFood(\''+(id||'')+'\')">保存</button><button class="btn" onclick="closeModal()">キャンセル</button>'+(id&&S.foods.length>1?'<button class="btn warn" onclick="delFood(\''+id+'\')">削除</button>':'')+'</div>');
+    '<div class="row"><button class="btn pri" style="flex:1" onclick="saveFood(\''+(id||'')+'\')">保存</button><button class="btn" onclick="closeModal()">キャンセル</button>'+(id?'<button class="btn warn" onclick="delFood(\''+id+'\')">削除</button>':'')+'</div>');
 }
 function saveFood(id){
   const n=$('fd_n').value.trim();if(!n)return toast('名前を入れてください');
@@ -722,7 +739,7 @@ function saveFood(id){
   if(id)Object.assign(foodOf(id),v);else S.foods.push(Object.assign({id:uid()},v));
   markMeta();closeModal();commit();
 }
-function delFood(id){askConfirm('このフードを一覧から削除しますか？（過去の記録は残ります）',()=>{S.foods=S.foods.filter(f=>f.id!==id);markMeta();closeModal();commit();});}
+function delFood(id){const f=foodOf(id);askConfirm('「'+(f?f.name:'')+'」を候補から削除しますか？（過去の記録は残ります）',()=>{S.foods=S.foods.filter(f=>f.id!==id);markMeta();closeModal();commit();});}
 
 /* ========== 書き出し・読み込み ========== */
 async function saveFile(name,text,mime){
